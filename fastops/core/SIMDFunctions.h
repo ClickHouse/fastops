@@ -751,6 +751,10 @@ namespace NFastOps {
         FORCE_INLINE static t_i SLLI(t_i v, int i) {
             return _mm_slli_epi64(v, i);
         }
+        // Moves the low 16 bits of each 64-bit lane to its top 16 bits; the other bytes get byte 2 of the lane.
+        FORCE_INLINE static t_i Low16ToHigh16(t_i v) {
+            return _mm_shuffle_epi8(v, _mm_setr_epi8(2, 2, 2, 2, 2, 2, 0, 1, 10, 10, 10, 10, 10, 10, 8, 9));
+        }
         FORCE_INLINE static t_i SRAI32(t_i v, int i) {
             return _mm_srai_epi32(v, i);
         }
@@ -1041,6 +1045,10 @@ namespace NFastOps {
         FORCE_INLINE static t_i SLLI(t_i v, int i) {
             return _mm256_slli_epi64(v, i);
         }
+        // Moves the low 16 bits of each 64-bit lane to its top 16 bits; the other bytes get byte 2 of the lane.
+        FORCE_INLINE static t_i Low16ToHigh16(t_i v) {
+            return _mm256_shuffle_epi8(v, _mm256_setr_epi8(2, 2, 2, 2, 2, 2, 0, 1, 10, 10, 10, 10, 10, 10, 8, 9, 2, 2, 2, 2, 2, 2, 0, 1, 10, 10, 10, 10, 10, 10, 8, 9));
+        }
         FORCE_INLINE static t_i SRAI32(t_i v, int i) {
             return _mm256_srai_epi32(v, i);
         }
@@ -1069,6 +1077,9 @@ namespace NFastOps {
         }
         FORCE_INLINE static t_i SLLI(t_i v, int i) {
             return OPERATE_SEPARATELY_I(_mm_slli_epi64, v, i);
+        }
+        FORCE_INLINE static t_i Low16ToHigh16(t_i v) {
+            return OPERATE_SEPARATELY_I(_mm_shuffle_epi8, v, _mm_setr_epi8(2, 2, 2, 2, 2, 2, 0, 1, 10, 10, 10, 10, 10, 10, 8, 9));
         }
         FORCE_INLINE static t_i SRAI32(t_i v, int i) {
             return OPERATE_SEPARATELY_I(_mm_srai_epi32, v, i);
