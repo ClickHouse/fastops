@@ -300,6 +300,7 @@ namespace NFastOps {
             static constexpr auto c_max_pow_2 = Set1(1024.);
             static constexpr auto c_min_denorm_exp_f = Set1(-1075.);
             static constexpr auto c_min_norm_exp_f = Set1(-1023.);
+            static constexpr auto c_pow2_scale_magic = Set1(1.5 * 281474976710656. + 1023.); // 1.5 * 2^48 + 1023
             static constexpr auto c_denorm_offset = Set1Int(-1022);
 
             static constexpr int ci_bits_in_mantissa = 52;
@@ -735,11 +736,24 @@ namespace NFastOps {
         const t_f c_one(t::Cast(c_one_in));
         using c = NFastOpsDetail::S_Constants<I_ElementSize>;
 
-        t_f ymm_x = t::Min(ymm_x_orig, t::Cast(c_max_pow_2_in));
-        if constexpr (I_Exact)
-            ymm_x = t::Max(ymm_x, t::Cast(c_min_denorm_exp_in));
-        else
-            ymm_x = t::Max(ymm_x, t::Cast(c_min_norm_exp_in));
+#ifdef FASTOPS_ARM64
+        // FMIN/FMAX propagate NaN and float-to-int conversion of NaN gives 0, so the approximate result is already NaN.
+        constexpr bool c_nan_through = false;
+#else
+        // x86 MIN/MAX return the second operand when one operand is NaN, so with the argument second the clamp passes NaN on.
+        constexpr bool c_nan_through = !I_Exact;
+#endif
+        t_f ymm_x;
+        if constexpr (c_nan_through) {
+            ymm_x = t::Min(t::Cast(c_max_pow_2_in), ymm_x_orig);
+            ymm_x = t::Max(t::Cast(c_min_norm_exp_in), ymm_x);
+        } else {
+            ymm_x = t::Min(ymm_x_orig, t::Cast(c_max_pow_2_in));
+            if constexpr (I_Exact)
+                ymm_x = t::Max(ymm_x, t::Cast(c_min_denorm_exp_in));
+            else
+                ymm_x = t::Max(ymm_x, t::Cast(c_min_norm_exp_in));
+        }
 
         t_f ymm_xf = t::Floor(ymm_x); //seems fine as float can represent all the integers up to a 2^(mantissa bits+1)+1 exactly
         ymm_x = t::Sub(ymm_x, ymm_xf);
@@ -768,18 +782,17 @@ namespace NFastOps {
                 ymm_xfi = t::SLLI(ymm_xfi, c::ci_bits_in_mantissa);
                 ymm_res = t::CastF(t::Add(ymm_xfi, t::CastI(ymm_res)));
             }
+        } else if constexpr (c_nan_through && I_ElementSize == 8) {
+            // The double CVTF2I keeps NaN payload bits, so adding xf to the exponent can turn NaN into a number: multiply by 2^xf.
+            // The low 16 bits of xf + 1.5 * 2^48 + 1023 are (xf + 1023) * 16 and bytes 2..5 are 0, so moving them up gives 2^xf.
+            t_f ymm_scale = t::CastF(t::Low16ToHigh16(t::CastI(t::Add(ymm_xf, t::Cast(c::c_pow2_scale_magic)))));
+            ymm_res = t::Mul(ymm_res, ymm_scale);
         } else {
+            // With c_nan_through only floats get here: a float NaN converts to 0x80000000, which the shift turns into 0.
             ymm_xfi = t::SLLI(ymm_xfi, c::ci_bits_in_mantissa);
             ymm_res = t::CastF(t::Add(ymm_xfi, t::CastI(ymm_res)));
         }
-#ifdef FASTOPS_ARM64
-        // FMIN/FMAX propagate NaN and float-to-int conversion of NaN gives 0, so the approximate result is already NaN.
-        constexpr bool c_restore_nan = I_Exact;
-#else
-        // x86 min/max return the clamp bound for a NaN, and the double CVTF2I keeps NaN payload bits.
-        constexpr bool c_restore_nan = true;
-#endif
-        if constexpr (c_restore_nan) {
+        if constexpr (I_Exact) {
             t_f ymm_nan_mask = t::template CmpF<_CMP_EQ_OQ>(ymm_x_orig, ymm_x_orig); //nan's are not equal to themselves, infinities are, so nan's stay nan's
             ymm_res = t::BlendVF(ymm_x_orig, ymm_res, ymm_nan_mask);
         }
